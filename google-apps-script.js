@@ -2,105 +2,141 @@
  * =========================================================================
  * سكريبت جوجل لتخزين بيانات مسجلي "فُرَصَك" (Forasak) في Google Sheets تلقائيًا
  * رابط الشيت المستهدف:
- * https://docs.google.com/spreadsheets/d/1IOYYl6qf15DkYO0Jtky9nweYBY3xXdTM0_yiNUq_caU/edit?usp=sharing
- * 
- * ترتيب الأعمدة في الشيت:
- * - العمود الأول (A): الاسم (Name)
- * - العمود الثاني (B): البريد الإلكتروني (Email)
- * - العمود الثالث (C): تاريخ ووقت التسجيل (Registration Timestamp)
+ * https://docs.google.com/spreadsheets/d/1BAT6H18VDpjjoF1AbcVNPhha9JzlLwON8QkiEe-U_BU/edit?usp=sharing
+ *
+ * ترتيب الأعمدة في الشيت (مطابق لجدول Mailing List):
+ * - A: Name
+ * - B: Email
+ * - C: Source
+ * - D: Registered At  (YYYY-MM-DD HH:mm)
+ * - E: Subscribed     ("Yes")
+ * - F: Token          (16-char unique URL-safe token)
+ * - G: Status         ("")
+ * - H: Sent At        ("")
  * =========================================================================
- * 
- * ⚠️ سبب عدم ظهور البيانات لديك عند تعبئة النموذج:
- * حتى تذهب البيانات إلى شيت جوجل، يجب نشر هذا السكريبت والحصول على رابط Web App URL
- * ووضعه في ملف index.html مكان:
- * const FORM_ENDPOINT = "ضع_الرابط_هنا";
- * (إذا كان FORM_ENDPOINT فارغاً، المتصفح يحفظ البيانات تجريبياً على جهازك فقط ولا يرسلها إلى جوجل).
- * 
- * طريقة التركيب السريعة (في دقيقة واحدة):
- * 1. افتح شيت جوجل الخاص بك في المتصفح.
- * 2. من القائمة العلوية اضغط على: Extensions (ملحقات) ثم اختر Apps Script.
- * 3. احذف أي كود موجود في المحرر وضع هذا الكود بالكامل مكانه.
- * 4. اضغط على أيقونة الحفظ 💾 (أو Ctrl + S).
- * 5. اضغط على الزر الأزرق أعلى اليمين: Deploy (نشر) -> New deployment (نشر جديد).
- * 6. بجانب "Select type" (اختر النوع)، اضغط على الترس ⚙️ واختر Web app (تطبيق ويب).
- * 7. اضبط الإعدادات كالتالي:
- *    - Description: Forasak Form Webhook
- *    - Execute as: Me (حسابي)
- *    - Who has access: Anyone (أي شخص) <--- مهم جداً ليتمكن زوار الموقع من التسجيل
- * 8. اضغط على زر Deploy (نشر).
- * 9. وافق على الأذونات (Authorize access -> اختر حسابك -> Advanced -> Go to ... (unsafe) -> Allow).
- * 10. انسخ الرابط المسمى Web app URL (ينتهي بـ /exec) وضعه في ملف index.html في المتغير:
- *     const FORM_ENDPOINT = "الرابط_المنسوخ_هنا";
+ *
+ * ⚠️ تنبيه مهم جداً قبل اللصق:
+ * هذا الشيت يحتوي بالفعل على إضافة/سكريبت خاص بـ "Mailer".
+ * لا تحذف الكود الموجود حالياً!
+ * بدلاً من ذلك:
+ * 1. افتح Extensions -> Apps Script داخل الشيت.
+ * 2. اضغط على علامة (+) بجانب Files واختر Script، وسمّه مثلاً: FormWebhook
+ * 3. الصق هذا الكود بالكامل داخل الملف الجديد FormWebhook.gs ثم احفظ (Ctrl + S).
+ *    (أو تأكد فقط من عدم وجود دالة أخرى بنفس الاسم doPost / doGet).
+ * 4. اضغط Deploy -> New deployment -> اختر Web app:
+ *    - Execute as: Me
+ *    - Who has access: Anyone
+ * 5. انسخ رابط Web app URL (ينتهي بـ /exec) وضعه في FORM_ENDPOINT داخل index.html.
+ *
+ * 🔒 الخصوصية: لا تحتاج لمشاركة الشيت نفسه مع "Anyone with the link" — اتركه خاصاً (Restricted).
  * =========================================================================
  */
 
+var TARGET_SPREADSHEET_ID = "1BAT6H18VDpjjoF1AbcVNPhha9JzlLwON8QkiEe-U_BU";
+
+function generateToken_(email) {
+  var seed = Utilities.getUuid() + "|" + (email || "") + "|" + Date.now() + "|" + Math.random();
+  var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, seed, Utilities.Charset.UTF_8);
+  var token = Utilities.base64EncodeWebSafe(digest).replace(/=/g, "").slice(0, 16);
+  // منع أن يبدأ التوكن بعلامة (-) حتى لا يفسره جوجل شيت كمعادلة
+  if (token.charAt(0) === "-") {
+    var safeChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    token = safeChars.charAt(Math.floor(Math.random() * safeChars.length)) + token.slice(1);
+  }
+  return token;
+}
+
 function doPost(e) {
-  // قفل لحماية الشيت من الكتابة المتزامنة في نفس اللحظة
   var lock = LockService.getScriptLock();
   lock.tryLock(10000);
 
   try {
-    // فتح الشيت الحالي أو عبر المعرّف
     var ss;
     try {
       ss = SpreadsheetApp.getActiveSpreadsheet();
     } catch (err) {}
-    
+
     if (!ss) {
-      ss = SpreadsheetApp.openById("1IOYYl6qf15DkYO0Jtky9nweYBY3xXdTM0_yiNUq_caU");
+      ss = SpreadsheetApp.openById(TARGET_SPREADSHEET_ID);
     }
-    var sheet = ss.getActiveSheet();
+
+    var sheet = ss.getSheets()[0];
 
     var name = "";
     var email = "";
-    var timestamp = new Date();
+    var source = "Website";
 
-    // استخراج البيانات سواء أُرسلت كـ JSON أو كـ Form URL Encoded
     if (e && e.postData && e.postData.contents) {
       try {
         var parsed = JSON.parse(e.postData.contents);
-        name = parsed.name || "";
-        email = parsed.email || "";
+        name = (parsed.name || "").toString().trim();
+        email = (parsed.email || "").toString().trim();
+        if (parsed.source) {
+          source = parsed.source.toString().trim();
+        }
       } catch (err) {
-        name = (e.parameter && e.parameter.name) ? e.parameter.name : "";
-        email = (e.parameter && e.parameter.email) ? e.parameter.email : "";
+        name = (e.parameter && e.parameter.name) ? e.parameter.name.toString().trim() : "";
+        email = (e.parameter && e.parameter.email) ? e.parameter.email.toString().trim() : "";
+        if (e.parameter && e.parameter.source) {
+          source = e.parameter.source.toString().trim();
+        }
       }
     } else if (e && e.parameter) {
-      name = e.parameter.name || "";
-      email = e.parameter.email || "";
+      name = (e.parameter.name || "").toString().trim();
+      email = (e.parameter.email || "").toString().trim();
+      if (e.parameter.source) {
+        source = e.parameter.source.toString().trim();
+      }
     }
 
-    // تنسيق التاريخ والوقت بتوقيت مصر
-    var formattedDate = Utilities.formatDate(timestamp, "Africa/Cairo", "yyyy-MM-dd hh:mm:ss a");
+    var now = new Date();
+    var registeredAt = Utilities.formatDate(now, "Africa/Cairo", "yyyy-MM-dd HH:mm");
+    var subscribed = "Yes";
+    var token = generateToken_(email);
+    var status = "";
+    var sentAt = "";
 
-    // إذا كان الشيت فارغاً تماماً، نضيف صف العناوين:
-    // العمود الأول: الاسم | العمود الثاني: البريد الإلكتروني | العمود الثالث: تاريخ ووقت التسجيل
+    console.log("Forasak signup:", JSON.stringify({
+      name: name,
+      email: email,
+      source: source,
+      registeredAt: registeredAt,
+      subscribed: subscribed,
+      token: token
+    }));
+
+    // إنشاء العناوين تلقائياً فقط إذا كان الشيت فارغاً تماماً
     if (sheet.getLastRow() === 0) {
-      sheet.appendRow(["الاسم", "البريد الإلكتروني", "تاريخ ووقت التسجيل"]);
-      var headerRange = sheet.getRange(1, 1, 1, 3);
+      sheet.appendRow(["Name", "Email", "Source", "Registered At", "Subscribed", "Token", "Status", "Sent At"]);
+      var headerRange = sheet.getRange(1, 1, 1, 8);
       headerRange.setFontWeight("bold");
-      headerRange.setBackground("#1B263B"); // كحلي فُرَصَك
+      headerRange.setBackground("#1B263B");
       headerRange.setFontColor("#FFFFFF");
       headerRange.setHorizontalAlignment("center");
-      sheet.setRowHeight(1, 35);
-      sheet.setColumnWidth(1, 220); // العمود 1: الاسم
-      sheet.setColumnWidth(2, 260); // العمود 2: البريد الإلكتروني
-      sheet.setColumnWidth(3, 200); // العمود 3: التاريخ
     }
 
-    // إضافة البيانات: الاسم في العمود الأول، والبريد الإلكتروني في العمود الثاني
-    sheet.appendRow([name, email, formattedDate]);
+    // إضافة الصف بالترتيب المطابق لأعمدة الشيت (A -> H)
+    sheet.appendRow([name, email, source, registeredAt, subscribed, token, status, sentAt]);
 
-    // محاذاة النص بالوسط
+    // تثبيت تنسيق التوكن والوقت كنص واضح في الصف المضاف
     var lastRow = sheet.getLastRow();
-    sheet.getRange(lastRow, 1, 1, 3).setHorizontalAlignment("center");
+    sheet.getRange(lastRow, 4).setNumberFormat("@"); // Registered At
+    sheet.getRange(lastRow, 6).setNumberFormat("@"); // Token
 
-    // إرجاع استجابة نجاح بصيغة JSON
     return ContentService
-      .createTextOutput(JSON.stringify({ status: "success", name: name, email: email }))
+      .createTextOutput(JSON.stringify({
+        status: "success",
+        name: name,
+        email: email,
+        source: source,
+        registeredAt: registeredAt,
+        subscribed: subscribed,
+        token: token
+      }))
       .setMimeType(ContentService.MimeType.JSON);
 
   } catch (error) {
+    console.error("Forasak webhook error:", error);
     return ContentService
       .createTextOutput(JSON.stringify({ status: "error", message: error.toString() }))
       .setMimeType(ContentService.MimeType.JSON);
@@ -109,24 +145,23 @@ function doPost(e) {
   }
 }
 
-// دالة doGet للتحقق من عمل السكريبت عند فتحه في المتصفح مباشرة
 function doGet(e) {
   return ContentService
-    .createTextOutput(JSON.stringify({ 
-      status: "ok", 
-      service: "Forasak Google Sheet Webhook", 
-      message: "الخدمة تعمل بنجاح وجاهزة لاستقبال البيانات من موقع فُرَصَك." 
+    .createTextOutput(JSON.stringify({
+      status: "ok",
+      service: "Forasak Google Sheet Webhook",
+      message: "الخدمة تعمل بنجاح وجاهزة لاستقبال البيانات من موقع فُرَصَك."
     }))
     .setMimeType(ContentService.MimeType.JSON);
 }
 
-// دالة تجريبية لاختبار الكود يدوياً من داخل محرر جوجل
 function testAddRow() {
   doPost({
     postData: {
       contents: JSON.stringify({
         name: "تجربة فُرَصَك",
-        email: "test@forasak.com"
+        email: "test@forasak.com",
+        source: "Website"
       })
     }
   });
