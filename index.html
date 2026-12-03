@@ -229,7 +229,7 @@
   <script>
     /*
       FORASAK SETUP & GOOGLE SHEETS INTEGRATION
-      Spreadsheet URL: https://docs.google.com/spreadsheets/d/1IOYYl6qf15DkYO0Jtky9nweYBY3xXdTM0_yiNUq_caU/edit?usp=sharing
+      Spreadsheet URL: https://docs.google.com/spreadsheets/d/1BAT6H18VDpjjoF1AbcVNPhha9JzlLwON8QkiEe-U_BU/edit?usp=sharing
       
       لربط النموذج بالجوجل شيت:
       1. افتح شيت جوجل الخاص بك
@@ -240,7 +240,7 @@
          - Who has access: Anyone
       5. انسخ رابط Web App وضعه في المتغير FORM_ENDPOINT بالأسفل:
     */
-    const FORM_ENDPOINT = "https://script.google.com/macros/s/AKfycbylLUQZR9T1ehfh9mAJNUQZUDYovU7ZEO2MHhZfoeC0dZkmfOiv7R1H_VhKg7tiu3SVGg/exec";
+    const FORM_ENDPOINT = "https://script.google.com/macros/s/AKfycbxgLBZyjGB0g484lSUPAl7d2df04MhhWX9UDxnVCiGtUIQRBMqMUg7KHPc1fBOGUWfl/exec";
     const form = document.getElementById("joinForm");
     const submitBtn = document.getElementById("submitBtn");
     const toast = document.getElementById("toast");
@@ -298,6 +298,7 @@
             body: JSON.stringify({
               name: name,
               email: email,
+              source: "Website",
               date: new Date().toISOString()
             })
           });
